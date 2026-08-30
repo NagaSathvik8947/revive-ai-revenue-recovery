@@ -13,7 +13,9 @@ ENV/
 node_modules/
 .pnpm-store/
 
-# Build outputs
+# Build outputs & local databases
+*.db
+*.sqlite
 dist/
 build/
 *.egg-info/
