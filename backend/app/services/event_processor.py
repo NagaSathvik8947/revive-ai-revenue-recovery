@@ -5,12 +5,14 @@ from app.repositories.payment_events import PaymentEventRepository
 from app.repositories.recovery_cases import RecoveryCaseRepository
 from app.services.event_normalizer import EventNormalizer
 from app.services.recovery_detector import RecoveryDetector
+from app.services.recovery_intelligence import RecoveryIntelligenceService
 from app.schemas.webhook import WebhookResponse
 
 
 class EventProcessor:
     """
-    Orchestrates webhook event ingestion, transaction management, detection, and auditing.
+    Orchestrates webhook event ingestion, transaction management, recovery detection,
+    intelligence decision making, and audit logging.
     """
 
     @staticmethod
@@ -54,6 +56,8 @@ class EventProcessor:
             # Step 4: Evaluate Deterministic Recovery Detection Rule
             if RecoveryDetector.should_create_recovery_case(normalized_event):
                 recovery_case = RecoveryCaseRepository.create_case(db, payment_event)
+                
+                # Step 5: Audit Log 1 - Case Created
                 RecoveryCaseRepository.create_audit_log(
                     db,
                     case_id=recovery_case.id,
@@ -66,10 +70,32 @@ class EventProcessor:
                         "failure_code": payment_event.failure_code
                     }
                 )
+
+                # Step 6: Recovery Intelligence v1 - Failure Diagnosis & Action Recommendation
+                decision, actor = RecoveryIntelligenceService.diagnose_and_recommend(payment_event)
+                
+                # Populate RecoveryCase decision attributes
+                recovery_case.diagnosis_category = decision.diagnosis_category.value
+                recovery_case.diagnosis = decision.diagnosis_summary
+                recovery_case.diagnosis_confidence = decision.confidence
+                recovery_case.recommended_action = decision.recommended_action.value
+                recovery_case.reasoning_summary = decision.reasoning_summary
+                recovery_case.requires_human_review = decision.requires_human_review
+
+                # Step 7: Audit Log 2 - Decision Created
+                RecoveryCaseRepository.create_audit_log(
+                    db,
+                    case_id=recovery_case.id,
+                    action_type="RECOVERY_DECISION_CREATED",
+                    actor=actor,
+                    message=f"Recovery decision generated: {decision.recommended_action.value} ({decision.diagnosis_category.value})",
+                    metadata_json=decision.model_dump()
+                )
+
                 case_created = True
                 case_id = recovery_case.id
 
-            # Atomic commit for PaymentEvent + RecoveryCase + AuditLog
+            # Atomic commit for PaymentEvent + RecoveryCase + AuditLogs
             db.commit()
             db.refresh(payment_event)
 
@@ -84,7 +110,7 @@ class EventProcessor:
             )
 
         except IntegrityError:
-            # Step 5: Database-level Idempotency Guard (Handles concurrent duplicate requests safely)
+            # Step 8: Database-level Idempotency Guard (Handles concurrent duplicate requests safely)
             db.rollback()
             existing_event = PaymentEventRepository.get_by_provider_event_id(
                 db, normalized_event.provider_event_id

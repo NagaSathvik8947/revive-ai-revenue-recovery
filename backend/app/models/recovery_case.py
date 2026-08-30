@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional, List
-from sqlalchemy import String, BigInteger, Float, Text, Integer, DateTime, ForeignKey
+from sqlalchemy import String, BigInteger, Float, Text, Integer, Boolean, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -15,7 +15,7 @@ class RecoveryCase(Base):
     RecoveryCase ORM Model.
     
     Represents revenue-at-risk recovery tracking lifecycle initiated upon detection
-    of a recoverable payment failure.
+    of a recoverable payment failure. Extended with Recovery Intelligence v1 decision fields.
     """
 
     __tablename__ = "recovery_cases"
@@ -33,10 +33,13 @@ class RecoveryCase(Base):
     case_status: Mapped[str] = mapped_column(String(64), nullable=False, default="DETECTED", index=True)
     recovery_priority: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     
-    # AI-related reasoning fields (Nullable during detection phase)
+    # Recovery Intelligence v1 Reasoning Fields
+    diagnosis_category: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     diagnosis: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     diagnosis_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     recommended_action: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    reasoning_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    requires_human_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     
     recovery_attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     recovered_amount_paise: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
@@ -59,5 +62,6 @@ class RecoveryCase(Base):
     def __repr__(self) -> str:
         return (
             f"<RecoveryCase(id={self.id}, payment_id='{self.payment_id}', "
-            f"status='{self.case_status}', amount_at_risk_paise={self.amount_at_risk_paise})>"
+            f"status='{self.case_status}', category='{self.diagnosis_category}', "
+            f"action='{self.recommended_action}')>"
         )
