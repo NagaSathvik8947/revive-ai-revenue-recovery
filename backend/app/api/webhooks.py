@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from app.db.session import get_db
@@ -14,23 +14,21 @@ router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 async def handle_razorpay_webhook(
     request: Request,
     payload: Dict[str, Any],
-    x_razorpay_signature: str = Header(default=None),
+    x_razorpay_signature: Optional[str] = Header(default=None),
+    x_razorpay_event_id: Optional[str] = Header(default=None),
     db: Session = Depends(get_db)
 ) -> WebhookResponse:
     """
     Ingest and process Razorpay webhook events.
     
-    SECURITY & DEVELOPMENT NOTE:
-    Real Razorpay HMAC SHA256 webhook signature verification is NOT YET IMPLEMENTED.
-    Full verification using X-Razorpay-Signature will be completed during the 
-    Razorpay integration phase.
-    Current ingestion operates in unauthenticated dev mode controlled by `DEV_SIMULATED_WEBHOOKS_ENABLED`.
+    Verifies X-Razorpay-Signature using HMAC-SHA256 over raw body bytes.
+    Uses X-Razorpay-Event-Id header as authoritative idempotency event identifier.
     """
     body_bytes = await request.body()
     is_valid, message = verify_razorpay_signature(
         payload_body=body_bytes,
-        signature=x_razorpay_signature or "",
-        secret=settings.RAZORPAY_WEBHOOK_SECRET or ""
+        signature=x_razorpay_signature,
+        secret=settings.RAZORPAY_WEBHOOK_SECRET
     )
     
     if not is_valid:
@@ -40,7 +38,11 @@ async def handle_razorpay_webhook(
         )
 
     try:
-        response = EventProcessor.process_webhook_event(db=db, raw_payload=payload)
+        response = EventProcessor.process_webhook_event(
+            db=db,
+            raw_payload=payload,
+            x_razorpay_event_id=x_razorpay_event_id
+        )
         return response
     except ValueError as val_err:
         raise HTTPException(

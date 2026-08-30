@@ -5,36 +5,48 @@ from app.schemas.webhook import NormalizedPaymentEvent
 
 class EventNormalizer:
     """
-    Normalizes provider-specific webhook payloads into internal NormalizedPaymentEvent schemas.
+    Normalizes official Razorpay webhook payloads into internal NormalizedPaymentEvent schemas.
     
-    Isolates provider-specific JSON layout details (e.g. Razorpay webhook structure)
-    from internal core business logic.
+    Isolates provider-specific JSON layout details (payload.payment.entity.*)
+    from core internal business logic.
     """
 
     @staticmethod
-    def normalize_razorpay_event(raw_payload: Dict[str, Any]) -> NormalizedPaymentEvent:
+    def normalize_razorpay_event(
+        raw_payload: Dict[str, Any],
+        x_razorpay_event_id: Optional[str] = None
+    ) -> NormalizedPaymentEvent:
         """
         Normalizes a Razorpay webhook JSON payload.
         
-        Handles standard Razorpay webhook structure as well as flat simulation payloads.
+        Args:
+            raw_payload: Parsed JSON payload dictionary.
+            x_razorpay_event_id: Authoritative event delivery ID from X-Razorpay-Event-Id header.
         """
-        # Standard Razorpay Webhook fields
+        # Event type (e.g. payment.failed, payment.captured)
         event_type = raw_payload.get("event") or raw_payload.get("event_type") or "payment.failed"
         
-        # Provider Event ID (Razorpay event ID or fallback)
-        provider_event_id = raw_payload.get("event_id") or raw_payload.get("id")
+        # Determine authoritative provider_event_id:
+        # Priority 1: X-Razorpay-Event-Id header
+        # Priority 2: root event_id in payload
+        # Priority 3: root id in payload
+        provider_event_id = (
+            x_razorpay_event_id or
+            raw_payload.get("event_id") or
+            raw_payload.get("id")
+        )
         
-        # Extract payment payload entity
+        # Extract Razorpay nested payload entity: payload.payment.entity
         payload_section = raw_payload.get("payload", {})
         payment_entity = {}
         if isinstance(payload_section, dict) and "payment" in payload_section:
             payment_entity = payload_section["payment"].get("entity", {})
         elif "payment" in raw_payload:
             payment_entity = raw_payload["payment"]
-        elif "entity" in raw_payload:
+        elif "entity" in raw_payload and isinstance(raw_payload["entity"], dict):
             payment_entity = raw_payload["entity"]
         else:
-            # Flat payload structure fallback for testing
+            # Fallback for flat structure testing
             payment_entity = raw_payload
 
         # Payment details
@@ -42,14 +54,17 @@ class EventNormalizer:
         customer_id = payment_entity.get("customer_id") or raw_payload.get("customer_id")
         
         # Amount in paise (integer)
-        amount_raw = payment_entity.get("amount") or raw_payload.get("amount") or raw_payload.get("amount_paise") or 0
+        amount_raw = (
+            payment_entity.get("amount") if payment_entity.get("amount") is not None
+            else raw_payload.get("amount", raw_payload.get("amount_paise", 0))
+        )
         amount_paise = int(amount_raw)
         
         currency = payment_entity.get("currency") or raw_payload.get("currency") or "INR"
         payment_method = payment_entity.get("method") or raw_payload.get("payment_method")
         payment_status = payment_entity.get("status") or raw_payload.get("payment_status") or "failed"
         
-        # Error / Failure information
+        # Failure / Error information
         failure_code = (
             payment_entity.get("error_code") or 
             raw_payload.get("failure_code") or 
@@ -75,7 +90,7 @@ class EventNormalizer:
                 occurred_at = None
 
         if not provider_event_id:
-            # Fallback event ID generation if absent in simulated payload
+            # Fallback provider event ID generation if absent
             provider_event_id = f"evt_{payment_id}_{event_type}"
 
         return NormalizedPaymentEvent(

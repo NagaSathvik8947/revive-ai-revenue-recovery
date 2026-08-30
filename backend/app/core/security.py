@@ -1,41 +1,48 @@
-"""
-Security and Webhook Authentication Module.
-
-IMPORTANT SECURITY NOTICE:
-Full production Razorpay HMAC SHA256 webhook signature verification is NOT YET IMPLEMENTED.
-Simulated webhook ingestion in Phase 1 is unauthenticated and permitted ONLY when 
-`DEV_SIMULATED_WEBHOOKS_ENABLED=True` is explicitly set in development/test configurations.
-"""
-
-from typing import Tuple
+import hmac
+import hashlib
+from typing import Tuple, Optional
 from app.core.config import settings
 
 
-def verify_razorpay_signature(payload_body: bytes, signature: str, secret: str) -> Tuple[bool, str]:
+def verify_razorpay_signature(
+    payload_body: bytes,
+    signature: Optional[str],
+    secret: Optional[str] = None
+) -> Tuple[bool, str]:
     """
-    Razorpay Webhook Signature Verification Handler.
+    Verifies Razorpay webhook HMAC-SHA256 signature using the RAW request body.
+
+    Args:
+        payload_body: Raw unparsed bytes of the HTTP request body.
+        signature: Value of X-Razorpay-Signature header.
+        secret: Razorpay webhook secret string (defaults to settings.RAZORPAY_WEBHOOK_SECRET).
 
     Returns:
-        Tuple[bool, str]: (is_authenticated, status_message)
-
-    SECURITY WARNING:
-        Real HMAC SHA256 signature verification will be implemented in the Razorpay integration phase.
-        Current development mode permits unauthenticated payloads ONLY if DEV_SIMULATED_WEBHOOKS_ENABLED is True.
+        Tuple[bool, str]: (is_valid, status_message)
     """
-    # Real signature verification logic (Unimplemented for Phase 1)
-    if secret and signature:
-        # Placeholder for full HMAC comparison during Razorpay Integration Phase
-        pass
+    webhook_secret = secret or settings.RAZORPAY_WEBHOOK_SECRET
 
-    if settings.DEV_SIMULATED_WEBHOOKS_ENABLED:
-        return (
-            True,
-            "UNAUTHENTICATED DEV MODE: Simulated webhook accepted because DEV_SIMULATED_WEBHOOKS_ENABLED=True. "
-            "Production Razorpay HMAC verification pending integration phase."
-        )
+    if not webhook_secret:
+        # If no secret is configured, allow dev simulated mode ONLY if explicitly enabled
+        if settings.DEV_SIMULATED_WEBHOOKS_ENABLED:
+            return (
+                True,
+                "DEV MODE: RAZORPAY_WEBHOOK_SECRET not configured. Unauthenticated request permitted."
+            )
+        return False, "Configuration error: RAZORPAY_WEBHOOK_SECRET is not configured."
 
-    return (
-        False,
-        "SECURITY ERROR: Real Razorpay webhook signature verification is not yet implemented, "
-        "and DEV_SIMULATED_WEBHOOKS_ENABLED is False."
-    )
+    if not signature:
+        return False, "Missing X-Razorpay-Signature header."
+
+    # Generate expected HMAC SHA256 signature over raw payload bytes
+    expected_signature = hmac.new(
+        key=webhook_secret.encode("utf-8"),
+        msg=payload_body,
+        digestmod=hashlib.sha256
+    ).hexdigest()
+
+    # Perform constant-time comparison to prevent timing attacks
+    if hmac.compare_digest(expected_signature, signature):
+        return True, "Signature valid."
+
+    return False, "Invalid Razorpay webhook signature."

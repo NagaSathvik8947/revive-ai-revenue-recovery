@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.repositories.payment_events import PaymentEventRepository
@@ -11,21 +11,23 @@ from app.schemas.webhook import WebhookResponse
 class EventProcessor:
     """
     Orchestrates webhook event ingestion, transaction management, detection, and auditing.
-    
-    Transaction Boundary:
-    The service layer owns the database transaction boundary. PaymentEvent creation,
-    RecoveryCase creation, and AuditLog creation are committed atomically in a single
-    logical transaction. If any failure occurs, the entire transaction is rolled back.
     """
 
     @staticmethod
-    def process_webhook_event(db: Session, raw_payload: Dict[str, Any]) -> WebhookResponse:
+    def process_webhook_event(
+        db: Session,
+        raw_payload: Dict[str, Any],
+        x_razorpay_event_id: Optional[str] = None
+    ) -> WebhookResponse:
         """
         Processes an incoming webhook payload atomically within a single database transaction boundary.
         Guarantees idempotency via application-level checks and database UNIQUE constraints.
         """
-        # Step 1: Normalize raw provider payload into internal schema
-        normalized_event = EventNormalizer.normalize_razorpay_event(raw_payload)
+        # Step 1: Normalize raw provider payload using authoritative header / payload fields
+        normalized_event = EventNormalizer.normalize_razorpay_event(
+            raw_payload=raw_payload,
+            x_razorpay_event_id=x_razorpay_event_id
+        )
 
         # Step 2: Application-level Idempotency Check (Fast path)
         existing_event = PaymentEventRepository.get_by_provider_event_id(
